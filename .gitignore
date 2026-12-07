@@ -1,2 +1,5 @@
 /flyway-src/dist/*
 /example/dist/*
+
+/flyway-src/flyway.exe
+/example/flyway.exe
