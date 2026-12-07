@@ -8,8 +8,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <process.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
 #else
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -223,6 +227,101 @@ int32_t flyway_exec(flyway_slice packed_args) {
     }
     result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 #endif
+    free(argv);
+    return result;
+}
+
+int32_t flyway_exec_capture(flyway_slice packed_args, flyway_slice output_path) {
+    if (!packed_args.data || packed_args.len < 2 ||
+        packed_args.data[packed_args.len - 1] != 0 ||
+        !output_path.data || output_path.len <= 0 ||
+        memchr(output_path.data, 0, (size_t)output_path.len)) {
+        fputs("flyway: invalid captured process arguments\n", stderr);
+        return 2;
+    }
+
+    size_t argc = 0;
+    for (int64_t i = 0; i < packed_args.len; i++) {
+        if (packed_args.data[i] == 0) argc++;
+    }
+    if (argc == 0 || argc > (size_t)-1 / sizeof(char *) - 1) {
+        fputs("flyway: invalid process arguments\n", stderr);
+        return 2;
+    }
+    char **argv = (char **)malloc((argc + 1) * sizeof(char *));
+    char *path = (char *)malloc((size_t)output_path.len + 1);
+    if (!argv || !path) {
+        free(argv);
+        free(path);
+        perror("flyway: cannot allocate captured process arguments");
+        return 127;
+    }
+    memcpy(path, output_path.data, (size_t)output_path.len);
+    path[output_path.len] = 0;
+    size_t arg = 0;
+    argv[arg++] = (char *)packed_args.data;
+    for (int64_t i = 1; i < packed_args.len; i++) {
+        if (packed_args.data[i - 1] == 0) argv[arg++] = (char *)packed_args.data + i;
+    }
+    argv[argc] = NULL;
+
+#ifdef _WIN32
+    int output_fd = _open(path, _O_WRONLY | _O_APPEND | _O_BINARY);
+    int saved_stdout = _dup(_fileno(stdout));
+    int saved_stderr = _dup(_fileno(stderr));
+    int result = -1;
+    fflush(NULL);
+    if (output_fd == -1 || saved_stdout == -1 || saved_stderr == -1 ||
+        _dup2(output_fd, _fileno(stdout)) == -1 ||
+        _dup2(output_fd, _fileno(stderr)) == -1) {
+        perror("flyway: cannot capture compiler output");
+    } else {
+        result = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+        if (result == -1) {
+            perror("flyway: cannot start goose");
+            result = 127;
+        }
+        fflush(NULL);
+    }
+    if (saved_stdout != -1) { _dup2(saved_stdout, _fileno(stdout)); _close(saved_stdout); }
+    if (saved_stderr != -1) { _dup2(saved_stderr, _fileno(stderr)); _close(saved_stderr); }
+    if (output_fd != -1) _close(output_fd);
+    if (result == -1) result = 127;
+#else
+    int output_fd = open(path, O_WRONLY | O_APPEND);
+    int result = 127;
+    if (output_fd == -1) {
+        perror("flyway: cannot capture compiler output");
+    } else {
+        pid_t child = fork();
+        if (child == -1) {
+            perror("flyway: cannot start goose");
+        } else if (child == 0) {
+            if (dup2(output_fd, STDOUT_FILENO) == -1 ||
+                dup2(output_fd, STDERR_FILENO) == -1) {
+                perror("flyway: cannot capture compiler output");
+                _exit(127);
+            }
+            close(output_fd);
+            execvp(argv[0], argv);
+            perror("flyway: cannot start goose");
+            _exit(127);
+        } else {
+            int status;
+            while (waitpid(child, &status, 0) == -1) {
+                if (errno != EINTR) {
+                    perror("flyway: cannot wait for goose");
+                    status = -1;
+                    break;
+                }
+            }
+            result = status == -1 ? 127 :
+                (WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+        }
+        close(output_fd);
+    }
+#endif
+    free(path);
     free(argv);
     return result;
 }

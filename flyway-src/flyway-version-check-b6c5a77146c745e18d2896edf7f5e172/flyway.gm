@@ -1,0 +1,4 @@
+project "flyway-version-check-b6c5a77146c745e18d2896edf7f5e172"
+description "A Goose application"
+version "0.1.0"
+goose "v2026.5"
