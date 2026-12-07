@@ -1,0 +1,4 @@
+project "flyway"
+description "Flyway package manager"
+version "0.1.0"
+goose "v2026.5"

@@ -1,0 +1,4 @@
+flyway-lock 1
+sqlite "github.com/kaitk/goose-sqlite@v0.0.4"
+plod "github.com/kaitk/plod@v0.5.13"
+http "github.com/kaitk/goose-http@v0.5.20"
